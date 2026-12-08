@@ -74,6 +74,7 @@ object PilotLink {
                 try {
                     while (isActive && current === peer && Binding.isBound(ctx) && Binding.genie(ctx) == who) {
                         val frame = read()
+                        if (current !== peer || !Binding.isBound(ctx) || Binding.genie(ctx) != who) break
                         when (frame.optString("op")) {
                             "ping" -> peer.out.send(JSONObject().put("op", "pong"))
                             "answer", "closed", "error", "event" -> onFrame?.invoke(frame)

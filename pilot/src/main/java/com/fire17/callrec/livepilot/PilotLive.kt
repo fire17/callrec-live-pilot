@@ -23,8 +23,8 @@ object PilotLive {
     private var web: WebView? = null
     private var context: Context? = null
     private var ready = false
-    private var session = ""
-    private var captureSession = ""
+    @Volatile private var session = ""
+    @Volatile private var captureSession = ""
     private var linkEpoch = -1L
     private var callId = ""
     private val queued = AtomicInteger(0)
@@ -80,10 +80,12 @@ object PilotLive {
     }
     fun pcm(frame: PcmFrame, silenced: Boolean?) {
         if (!active || silenced == true) return
+        val targetMedia = session
+        val targetLinkEpoch = linkEpoch
         if (queued.incrementAndGet() > 4) { queued.decrementAndGet(); dropped++; return }
         main.post {
             try {
-                if (!active || frame.sessionId != captureSession || linkEpoch != PilotLink.epoch || !PilotLink.connected) return@post
+                if (!active || session != targetMedia || linkEpoch != targetLinkEpoch || frame.sessionId != captureSession || linkEpoch != PilotLink.epoch || !PilotLink.connected) return@post
                 val bytes = ByteArray(frame.samples.size * 2)
                 frame.samples.forEachIndexed { i, s -> bytes[2 * i] = s.toByte(); bytes[2 * i + 1] = (s.toInt() shr 8).toByte() }
                 val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -102,7 +104,7 @@ object PilotLive {
                 web?.evaluateJavascript("PilotMedia.answer(${JSONObject.quote(session)},${JSONObject.quote(sdp)})", null)
             }
             "event" -> {
-                val id = frame.optString("call_id", frame.optString("callId"))
+                val id = frame.optString("sessionId", frame.optString("call_id", frame.optString("callId")))
                 if (callId.isBlank() || id != callId) return
                 // Conversation content is display-only, bounded and never an instruction/approval or diagnostic log.
                 val type = frame.optString("type")

@@ -23,6 +23,12 @@ class HostBoundaryTest(unittest.TestCase):
         with self.assertRaises(ValueError): host.parse_pilot_line('NEWLIVE ' + 'a'*64 + ':ABC234')
     def test_disabled_file_upload(self):
         self.assertEqual(host.DisabledMedia().handle({'op':'media_offer'})['error'], 'media_disabled')
+    def test_runtime_refuses_unpinned_or_changed_host(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            r = Path(d); (r/'bridge').mkdir(); (r/'bridge/genie_host.py').write_text('# synthetic source only\n')
+            with self.assertRaises(ValueError): host.runtime(r)
+            with self.assertRaises(ValueError): host.runtime(r, '0'*64)
     def test_missing_runtime_is_not_readiness(self):
         with self.assertRaises(ValueError): host.runtime(Path('/nonexistent-newlive-test-fixture'))
 

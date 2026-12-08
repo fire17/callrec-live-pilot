@@ -16,7 +16,7 @@ ALPN = b"callrec-live-pilot/1"
 GENIE = "agent:callrec"
 
 class DisabledMedia:
-    def handle(self, frame):
+    def handle(self, frame, **_):
         return {"op": "media_error", "error": "media_disabled"}
     def close(self):
         pass
@@ -32,10 +32,14 @@ def parse_pilot_line(line: str):
         raise ValueError("owner pilot pairing line required")
     return m.group(1).lower(), m.group(2).upper()
 
-def runtime(root: Path):
+def runtime(root: Path, expected_sha: str = ""):
     bridge = root.resolve() / "bridge"
-    if not (bridge / "genie_host.py").is_file():
+    source = bridge / "genie_host.py"
+    if not source.is_file():
         raise ValueError("verified NewLive host source required")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha) or hashlib.sha256(source.read_bytes()).hexdigest() != expected_sha:
+        raise ValueError("NewLive host source pin mismatch; review before running")
+    sys.dont_write_bytecode = True
     sys.path.insert(0, str(bridge))
     host = importlib.import_module("genie_host")
     host.ALPN = ALPN
@@ -59,7 +63,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["pair", "run"])
     p.add_argument("--newlive-root", type=Path, required=True)
-    p.add_argument("--pairing-line", help="one-time line sent by the owner; never log it")
+    p.add_argument("--genie-host-sha256", required=True, help="reviewed exact SHA256 of existing bridge/genie_host.py")
     p.add_argument("--bridge-secret-file", type=Path)
     p.add_argument("--bridge-port", type=int, default=8790)
     p.add_argument("--store", type=Path, default=Path.home() / ".callrec-live-pilot" / "host" / "phone.json")
@@ -67,11 +71,12 @@ def main():
     if not 1 <= a.bridge_port <= 65535:
         p.error("invalid bridge port")
     try:
-        host = runtime(a.newlive_root)
+        host = runtime(a.newlive_root, a.genie_host_sha256)
         if a.command == "pair":
-            if not a.pairing_line:
-                p.error("owner pairing line required")
-            asyncio.run(host.do_pair(a.pairing_line, phone_file=a.store, genie=GENIE))
+            # Secret code never appears in process argv. Owner-supplied line comes through protected stdin.
+            line = sys.stdin.readline(256).strip()
+            parse_pilot_line(line)
+            asyncio.run(host.do_pair(line, phone_file=a.store, genie=GENIE))
         else:
             if a.bridge_secret_file is None:
                 p.error("existing verified bridge secret FILE path required; never pass a secret value")

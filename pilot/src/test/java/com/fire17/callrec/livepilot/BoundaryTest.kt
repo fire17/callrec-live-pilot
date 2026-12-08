@@ -25,6 +25,8 @@ class BoundaryTest {
         assertTrue(src.contains("frame.sessionId != captureSession")); assertTrue(src.contains("linkEpoch != PilotLink.epoch"))
         assertTrue(src.contains("shouldOverrideUrlLoading")); assertTrue(src.contains("allowFileAccess = false"))
         assertTrue(src.contains("queued.incrementAndGet() > 4")); assertFalse(src.contains("getUserMedia"))
+        assertTrue(src.contains("session != targetMedia")); assertTrue(src.contains("targetLinkEpoch"))
+        assertTrue(src.contains("optString(\"sessionId\""))
         val link = File(root, "src/main/java/com/fire17/callrec/livepilot/PilotLink.kt").readText()
         assertTrue(link.contains("callrec-live-pilot/1")); assertTrue(link.contains("auth.genie != who"))
     }

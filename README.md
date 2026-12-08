@@ -23,7 +23,7 @@ An isolated Android experiment: **CallRec native PCM → WebAudio MediaStream tr
 
 Prerequisites: verified existing NewLive bridge/runtime, approved access to its secret **file path**, owner-installed pilot and an owner-sent `CALLREC-LIVE <node>:<code>` line. Pair only in the owner's 1:1 context; never publish that line, a token, SDP, or device config. The pilot's host store is separate (`~/.callrec-live-pilot/host/phone.json`, private permissions enforced by reused helpers). Always use `agent:callrec` for this pilot.
 
-The adapter requires explicit `--newlive-root`, and on `run`, `--bridge-secret-file`; these are local operator paths, not values to send in chat. Do not run until the shared-service owner confirms the boundary. No pairing or live host has been started by merely building this repository.
+The adapter requires explicit `--newlive-root` and the reviewed `--genie-host-sha256` pin, and on `run`, `--bridge-secret-file`; these are local operator paths, not secret values to send in chat. Pairing reads the one-time owner line from protected stdin, never from process command-line arguments. Do not run until the shared-service owner confirms the boundary. No pairing or live host has been started by merely building this repository.
 
 ## Limits
 
