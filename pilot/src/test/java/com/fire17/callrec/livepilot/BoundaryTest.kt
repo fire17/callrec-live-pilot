@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BoundaryTest {
-    private val root = File(System.getProperty("pilot.project"))
+    private val root = File(requireNotNull(System.getProperty("pilot.project")))
     @Test fun noInternetTelephonyBootOrAutomaticCapture() {
         val manifest = File(root, "src/main/AndroidManifest.xml").readText()
         for (permission in listOf("READ_CALL_LOG", "READ_PHONE_STATE", "CALL_PHONE", "RECEIVE_BOOT_COMPLETED"))

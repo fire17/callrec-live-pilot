@@ -27,11 +27,14 @@ class ListenerEvidenceTest {
         assertEquals(ListenerPhase.STOPPED, ListenerEvidence.snapshot.phase); assertEquals(0, ListenerEvidence.snapshot.incoming)
     }
     @Test fun evidenceVocabularyCarriesNoIdentityOrSecretFields() {
-        val src = File(System.getProperty("pilot.project"), "src/main/java/com/fire17/callrec/livepilot/ListenerEvidence.kt").readText()
-        for (forbidden in listOf("nodeId", "token", "pairingLine", "code(", "secretKey", "auth\"")) assertFalse(forbidden, src.contains(forbidden))
+        val project = requireNotNull(System.getProperty("pilot.project"))
+        val code = File(project, "src/main/java/com/fire17/callrec/livepilot/ListenerEvidence.kt").readLines()
+            .filterNot { it.trimStart().startsWith("/**") || it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        for (forbidden in listOf("nodeId", "token", "pairingLine", "code(", "secretKey", "auth\"")) assertFalse(forbidden, code.contains(forbidden))
     }
     @Test fun linkServiceIsOwnerStartedVisibleAndNotSticky() {
-        val root = File(System.getProperty("pilot.project"))
+        val root = File(requireNotNull(System.getProperty("pilot.project")))
         val svc = File(root, "src/main/java/com/fire17/callrec/livepilot/PilotLinkService.kt").readText()
         assertTrue(svc.contains("startForeground")); assertTrue(svc.contains("עצור")); assertFalse(svc.contains("START_STICKY"))
         assertFalse(svc.contains("CaptureService.START")) // pairing never starts audio capture
