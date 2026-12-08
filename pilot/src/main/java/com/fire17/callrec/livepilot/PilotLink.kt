@@ -26,14 +26,18 @@ object PilotLink {
     @Synchronized fun start(ctx: Context) {
         if (job?.isActive == true) return
         val app = ctx.applicationContext
+        val generation = ListenerEvidence.begin()
         job = scope.launch {
             var ep: Endpoint? = null
             try {
                 val bound = Endpoint.bind(EndpointOptions(preset = presetN0(), secretKey = Binding.secretKey(app).toBytes(), alpns = listOf(ALPN)))
-                ep = bound; endpoint = bound; online = true
+                ep = bound; endpoint = bound; online = true; ListenerEvidence.listening(generation)
                 while (isActive) { val incoming = bound.acceptNext() ?: continue
-                    launch { try { serve(app, withTimeout(20_000) { incoming.accept().connect() }) } catch (_: Exception) {} }
+                    ListenerEvidence.incoming(generation)
+                    launch { try { serve(app, withTimeout(20_000) { incoming.accept().connect() }, generation) } catch (_: Exception) { ListenerEvidence.handshakeFailed(generation) } }
                 }
+            } catch (c: CancellationException) { throw c
+            } catch (_: Throwable) { ListenerEvidence.failed(generation)
             } finally { online = false; if (endpoint === ep) endpoint = null; runCatching { ep?.close() } }
         }
     }
@@ -42,10 +46,10 @@ object PilotLink {
         old?.out?.close(); runCatching { old?.conn?.close(0L, byteArrayOf()) }
         job?.cancel(); job = null
         val ep = endpoint; endpoint = null; scope.launch { runCatching { ep?.close() } }
-        online = false; onLost?.invoke()
+        online = false; ListenerEvidence.stop(); onLost?.invoke()
     }
     fun send(frame: JSONObject): Boolean = current?.out?.trySend(JSONObject(frame.toString()))?.isSuccess == true
-    private suspend fun serve(ctx: Context, conn: Connection) {
+    private suspend fun serve(ctx: Context, conn: Connection, generation: Long) {
         var mine: Peer? = null
         try {
             if (!conn.alpn().contentEquals(ALPN)) return
@@ -55,12 +59,12 @@ object PilotLink {
             val hello = withTimeout(20_000) { read() }; val who = hello.optString("genie")
             if (!Regex("agent:[a-z0-9][a-z0-9_-]{0,40}").matches(who)) { write(JSONObject().put("error", "genie")); return }
             when (val auth = Binding.authenticate(ctx, hello.optString("auth"), who)) {
-                is Binding.Auth.Refused -> { write(JSONObject().put("error", auth.error)); return }
+                is Binding.Auth.Refused -> { ListenerEvidence.handshakeFailed(generation); write(JSONObject().put("error", auth.error)); return }
                 is Binding.Auth.Ok -> {
-                    if (auth.genie != who) { write(JSONObject().put("error", "genie_mismatch")); return }
-                    val reply = JSONObject().put("ok", true).put("app", "callrec-live-pilot").put("version", "0.2.0")
+                    if (auth.genie != who) { ListenerEvidence.handshakeFailed(generation); write(JSONObject().put("error", "genie_mismatch")); return }
+                    val reply = JSONObject().put("ok", true).put("app", "callrec-live-pilot").put("version", BuildConfig.VERSION_NAME)
                     if (auth.newToken != null) reply.put("paired", true).put("token", auth.newToken)
-                    write(reply)
+                    write(reply); ListenerEvidence.authenticated(generation)
                 }
             }
             coroutineScope {

@@ -51,27 +51,39 @@ jobs:
         with:
           packages: platform-tools
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - name: Build isolated debug probe (not a release)
-        run: bash ./gradlew --no-daemon --max-workers=2 :pilot:assembleDebug
-      - name: Verify package, permissions and hash
+      - name: Build pilot-signed APK (not a store release)
+        shell: bash
+        env:
+          PILOT_SIGNING_JKS_B64: ${{ secrets.PILOT_SIGNING_JKS_B64 }}
+          PILOT_SIGNING_PASSWORD: ${{ secrets.PILOT_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$PILOT_SIGNING_JKS_B64" && test -n "$PILOT_SIGNING_PASSWORD"
+          store="$RUNNER_TEMP/pilot-signing.p12"
+          trap 'rm -f "$store"' EXIT
+          umask 077; printf '%s' "$PILOT_SIGNING_JKS_B64" | base64 -d > "$store"
+          PILOT_SIGNING_STORE_FILE="$store" bash ./gradlew --no-daemon --max-workers=2 :pilot:assembleRelease
+      - name: Verify package, permissions, signer and hash
         shell: bash
         run: |
           set -euo pipefail
-          apk=out/pilot/outputs/apk/debug/pilot-debug.apk
+          apk=out/pilot/outputs/apk/release/pilot-release.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > package.txt
           grep -F "name='com.fire17.callrec.livepilot'" package.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > permissions.txt
           if grep -Eq 'android.permission.(READ_CALL_LOG|READ_PHONE_STATE|CALL_PHONE)' permissions.txt; then exit 1; fi
           grep -F 'android.permission.INTERNET' permissions.txt
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > signer.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: fa732ce9bee14ca7dd7f477d7fc1377c93339b6ece5d5066645681957ef75ec3' signer.txt
           sha256sum "$apk" > SHA256SUMS.txt
-          printf 'commit=%s\nrun=%s\ntests=separate Actions job; check its result independently; no device test; live adapter implemented but real model hearing unverified; no far-end proof\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD-EVIDENCE.txt
+          printf 'commit=%s\nrun=%s\ntests=separate Actions job; check its result independently; no device test; signed with pilot-only key fa732ce9...; listener status added; real pairing/model hearing unverified; no far-end proof\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD-EVIDENCE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: callrec-live-pilot-probe-${{ github.run_id }}
           path: |
-            out/pilot/outputs/apk/debug/pilot-debug.apk
+            out/pilot/outputs/apk/release/pilot-release.apk
             SHA256SUMS.txt
+            signer.txt
             BUILD-EVIDENCE.txt
             package.txt
             permissions.txt

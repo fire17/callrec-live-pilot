@@ -35,13 +35,14 @@ class MainActivity : Activity() {
         }
         fun button(text: String, action: () -> Unit) { page.addView(Button(this).apply { this.text = text; setOnClickListener { action() } }) }
         label("CallRec Live", 30f)
-        label("0.2.0 · ניסוי Live1.1", 17f)
+        label("0.2.1 · ניסוי Live1.1", 17f)
         label("אותו מקור שמע מקומי, דרך חיבור New Live לסוכן חי. שיתוף שמע מתחיל רק אחרי חיבור הסוכן ואישור שלך. זו אינה אפליקציית חייגן.")
         status = label("מוכן לניסוי", 22f); detail = label("", 15f); live = label("", 15f)
         button("חבר את הסוכן שלי") { pairing() }
         button("התחל האזנה חיה ב-Live1.1") { confirmLive() }
         button("קליטת שמע מקומית בלבד") { wantLive = false; startCapture() }
         button("עצור קליטה ושיתוף") { PilotLive.stop(); stopService(Intent(this, CaptureService::class.java)); PilotState.session.stop(PilotState.session.snapshot.sessionId); render() }
+        button("עצור את חיבור הסוכן") { PilotLive.stop(); stopService(Intent(this, CaptureService::class.java)); stopService(Intent(this, PilotLinkService::class.java)); PilotLink.stop(); render() }
         button("הדגמה מלאכותית — לא חיבור חי") {
             if (PilotLive.active || PilotState.session.snapshot.phase in setOf(Phase.CAPTURING, Phase.SIGNAL, Phase.NO_SIGNAL, Phase.SILENCED)) {
                 detail.text = "עצור קליטה לפני הדגמה מלאכותית."
@@ -54,7 +55,7 @@ class MainActivity : Activity() {
         button("שכח את חיבור הסוכן") {
             AlertDialog.Builder(this).setTitle("לשכוח את החיבור?").setMessage("האזנה חיה תיעצר ויידרש חיבור חדש.")
                 .setNegativeButton("ביטול", null).setPositiveButton("שכח") { _, _ ->
-                    PilotLive.stop(); stopService(Intent(this, CaptureService::class.java)); PilotLink.stop(); Binding.forget(this); render()
+                    PilotLive.stop(); stopService(Intent(this, CaptureService::class.java)); stopService(Intent(this, PilotLinkService::class.java)); PilotLink.stop(); Binding.forget(this); render()
                 }.show()
         }
         label("קול הצד השני טרם אומת בניסוי בטלפון. פתיחת המיקרופון אינה הוכחה ששני הצדדים נשמעים. אל תפעיל הקלטה ב-CallRec הקיימת במקביל.", 15f)
@@ -70,8 +71,14 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
     }
+    private fun startLinkFromTap(): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2); return false
+        }
+        return PilotLinkService.startFromTap(this)
+    }
     private fun pairing() {
-        PilotLink.start(this)
+        if (!startLinkFromTap()) { render(); return }
         if (Binding.isBound(this)) {
             AlertDialog.Builder(this).setTitle("הסוכן שלך").setMessage("${Binding.genie(this)}\n${if (PilotLink.connected) "מחובר" else "ממתין לחיבור מהמחשב"}")
                 .setPositiveButton("סגור", null).show(); return
@@ -100,6 +107,11 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 2) {
+            if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) pairing()
+            else { val generation = ListenerEvidence.begin(); ListenerEvidence.failed(generation); render() }
+            return
+        }
         if (code == 1) {
             val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             val notifications = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -123,6 +135,8 @@ class MainActivity : Activity() {
             Phase.STOPPED -> "הקליטה נעצרה"
         }
         detail.text = "מקור: ${if (s.source == 0) "טרם נבחר" else Src.he(s.source)}\nקצב: ${s.sampleRate} · מסגרות: ${s.frames} · שיא: ${s.peak}\nהשתקה: ${s.silenced ?: "לא ידוע"} · ${s.detail}"
-        live.text = "Genie Link: ${if (PilotLink.connected) "מחובר" else "לא מחובר"}\n${PilotLive.status}\nמסגרות שנזרקו: ${PilotLive.dropped}\nאירועי השיחה (מידע בלבד):\n${PilotLive.conversation}"
+        val l = ListenerEvidence.snapshot
+        val phase = when (l.phase) { ListenerPhase.STOPPED -> "כבוי"; ListenerPhase.BINDING -> "נפתח"; ListenerPhase.LISTENING -> "מאזין לחיבור"; ListenerPhase.FAILED -> "נכשל" }
+        live.text = "מאזין החיבור: $phase · נכנסו ${l.incoming} · אומתו ${l.authenticated}\nשירות חיבור גלוי: ${if (PilotLinkService.running) "פעיל" else "כבוי"} · ${l.lastEvent}\nGenie Link: ${if (PilotLink.connected) "מחובר" else "לא מחובר"}\n${PilotLive.status}\nמסגרות שנזרקו: ${PilotLive.dropped}\nאירועי השיחה (מידע בלבד):\n${PilotLive.conversation}"
     }
 }
