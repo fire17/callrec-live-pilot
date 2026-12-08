@@ -1,43 +1,41 @@
 # CallRec Live Pilot
 
-An isolated **Android audio-capture probe**, built by GitHub Actions. This is the first, intentionally narrow experiment toward a call-aware live assistant—not a finished phone app or a working Live1.1 integration.
+An isolated Android experiment: **CallRec native PCM → WebAudio MediaStream track → NewLive WebRTC signalling → Live1.1 (`gpt-live-1.1-codex`)**.
 
-## What this version does
+## Versions and evidence
 
-- Starts capture only after a person taps Start and grants microphone + notification permissions.
-- Adapts CallRec's native AudioRecord setup: voice-recognition source first, microphone fallback, PCM16 mono at 48/16 kHz, no acoustic echo cancellation.
-- Reports immediate capture state, signal level, sequence/sample rate and Android's client-silenced status where available. It does **not** wait for CallRec's 20-second winner-selection window.
-- Distinguishes capture failure, no signal, OS silencing and stopped sessions. Audio level is **not** speech detection or proof that the other caller is audible.
-- Provides an explicitly labelled synthetic fixture and pure JVM tests for the session boundary and source-scoring rules.
-- Keeps a visible foreground notification with Stop; capture is never restarted after process death or boot.
+- **0.1.0-probe** was an offline capture diagnostic only. Its CI APK/tests passed; it has no live-agent integration.
+- **0.2.0-live11** adds the actual media adapter and its own Genie Link pairing. Compilation, adapter tests, real pairing and model hearing must each be verified separately. Read [BUILDS.md](BUILDS.md) for the dated build evidence; do not infer a runtime connection from source being present.
 
-## Not implemented / not proven
+## Audio and lifecycle
 
-- No live agent connection, Live1.1/NewLive integration, transcription, dialer replacement, automatic call handling or speech injection into calls.
-- No evidence yet that a real phone captures the remote party on either cellular or WhatsApp calls. Those are separate device tests.
-- No recording files are saved and there is **no INTERNET permission**. PCM is consumed in memory for signal metrics and then discarded.
-- The optional accessibility service does not read window content, click, dial or start capture. It is a sensitive permission requiring a deliberate phone-side grant; its presence does not guarantee usable call audio.
-- Not a Play Store submission. Do not use it to record people without their knowledge and applicable consent.
+- Native `AudioRecord`: voice-recognition source first, microphone fallback, PCM16 mono at 48/16 kHz, no AEC or second browser `getUserMedia`.
+- Raw samples become an `AudioBuffer` at the actual source sample rate and are scheduled into a `MediaStreamAudioDestinationNode`. Its track goes on the same WebRTC/SDP path used by New Live.
+- The phone listens on its own `callrec-live-pilot/1` ALPN. The selected genie dials and authenticates using this app's one-time code, then token. No provider token is in the APK.
+- Link signalling carries offers, answers and selected display events—not PCM. WebRTC carries audio to Live1.1; it is **not** the old batch/live transcription route.
+- User taps Start, explicitly confirms sharing with Live1.1/OpenAI and grants microphone/notification permissions. Paired alone never starts capture. Visible foreground notification + Stop; no boot/sticky restart.
+- Stop/link loss/failed media stops capture and invalidates session epochs. Sequence/session checks and bounded queues reject old/duplicate frames and bound audio backlog.
+- Listen-only defaults to muted model playback. This is not proof that the engine never synthesises, and no speech injection into cellular/WhatsApp uplink exists.
 
-This separate app uses `com.fire17.callrec.livepilot`; it does not replace the established CallRec app. Do not run both capture apps at once: they can contend for microphone access.
+## Existing host reuse (Mac only)
 
-## CI and artifacts
+`controller/live11_host.py` is a thin adapter around the **existing** NewLive `bridge/genie_host.py` and loopback bridge; it does not copy its private stores, start a replacement bridge or create another provider login.
 
-Run the **Pilot tests and APK** workflow manually in Actions.
+Prerequisites: verified existing NewLive bridge/runtime, approved access to its secret **file path**, owner-installed pilot and an owner-sent `CALLREC-LIVE <node>:<code>` line. Pair only in the owner's 1:1 context; never publish that line, a token, SDP, or device config. The pilot's host store is separate (`~/.callrec-live-pilot/host/phone.json`, private permissions enforced by reused helpers). Always use `agent:callrec` for this pilot.
 
-1. The `tests` job runs JVM tests and Android lint and uploads its own reports.
-2. Independently of the test outcome, the separate `apk` job assembles a debug probe, verifies package/permissions/signature, and uploads the APK plus SHA-256 and build evidence. A built artifact is not a claim that the tests passed: check both job results.
+The adapter requires explicit `--newlive-root`, and on `run`, `--bridge-secret-file`; these are local operator paths, not values to send in chat. Do not run until the shared-service owner confirms the boundary. No pairing or live host has been started by merely building this repository.
 
-No local Gradle build is part of this task. No automated device install, release, tags, or APK posting is configured. Debug signing is generated by the runner; it is **not** the established app's signing identity and is not guaranteed to persist between runs. The workflow never uploads a signing keystore.
+## Limits
 
-## Source map
+- Not a dialer replacement, IVR classifier, caller-identity service or automatic call handler.
+- Remote caller audio is unverified separately for cellular and WhatsApp. Local signal/amplitude is not speech, human-answer or far-end evidence.
+- Optional accessibility context reads no window content and performs no actions. It requires a deliberate phone-side permission, does not guarantee call capture, and is not a claim of Play accessibility-tool eligibility.
+- No local audio recording, no PCM/transcript diagnostic logs. Selected conversation events are bounded display data, never action authority. The model/provider may retain content under its own account policy; retention has **not** been verified here. A specific sharing consent is required before real audio.
+- The app is distinct (`com.fire17.callrec.livepilot`); do not run it beside the established CallRec recorder due to microphone contention.
+- No device install, real call, model hearing or speech injection is proved by CI.
 
-- `pilot/src/main/.../Capture.kt`: selected native AudioRecord mechanism, adapted for immediate in-memory PCM.
-- `SourcePick.kt`: reused pure source ids/scoring, with corresponding `SourcePickTest.kt`.
-- `Session.kt`: stable session ids, timestamped frames and explicit signal/error states.
-- `CaptureService.kt`: owner-started microphone foreground service with Stop.
-- `MainActivity.kt`: Hebrew probe UI and explicit evidence limits.
-- `CaptureAccess.kt`, `res/xml/capture_access.xml`: optional, no-content accessibility context.
-- `.github/workflows/pilot.yml`: distinct test and artifact jobs.
+## CI
 
-The repository contains only the new pilot source, build-tool wrapper, synthetic tests and CI definitions. No private CallRec history, calls, owner messages, account tokens, keystores or service credentials are included.
+Application builds run only in GitHub Actions. Independent `tests` and `apk` jobs; test failure does not block APK creation and is reported separately. The test job runs synthetic JS/Python adapter tests, Kotlin JVM tests and Android lint. The APK job checks package, permission boundary, signature, and SHA-256. Debug signing is runner-generated, unrelated to the established app, and not guaranteed stable across runs. No automatic installation, releases/tags or recording.
+
+Source map: `Capture.kt`, `Session.kt`, `PilotLive.kt`, `PilotLink.kt`, `Binding.kt`, `FrameCodec.kt`, `CaptureService.kt`, `MainActivity.kt`, `assets/live-media.js`, `controller/live11_host.py`. Provenance and boundaries: [PROVENANCE.md](PROVENANCE.md), [SAFETY.md](SAFETY.md).

@@ -2,6 +2,7 @@ package com.fire17.callrec.livepilot
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -10,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -19,6 +21,8 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
     private lateinit var detail: TextView
+    private lateinit var live: TextView
+    private var wantLive = false
     private val refresh = object : Runnable { override fun run() { render(); main.postDelayed(this, 300) } }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,37 +31,63 @@ class MainActivity : Activity() {
             setPadding(40, 48, 40, 36); setBackgroundColor(Color.rgb(248, 249, 253))
         }
         fun label(text: String, size: Float = 18f) = TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(Color.rgb(25, 33, 48)); setPadding(0, 12, 0, 12)
-            page.addView(this)
+            this.text = text; textSize = size; setTextColor(Color.rgb(25, 33, 48)); setPadding(0, 12, 0, 12); page.addView(this)
         }
         fun button(text: String, action: () -> Unit) { page.addView(Button(this).apply { this.text = text; setOnClickListener { action() } }) }
-        label("CallRec Pilot", 30f)
-        label("0.1.0 · ניסוי קליטה בלבד", 17f)
-        label("קליטת שמע חיה, ביוזמתך. לא מנהל שיחות ולא מחליף את החייגן. אין עדיין סוכן מחובר או תמלול חי.")
-        status = label("מוכן לניסוי", 24f)
-        detail = label("", 15f)
-        button("התחל קליטת שמע מקומית") { startCapture() }
-        button("עצור קליטה") { stopService(Intent(this, CaptureService::class.java)); PilotState.session.stop(PilotState.session.snapshot.sessionId); render() }
-        button("בדיקת הדגמה — שמע מלאכותי") {
-            val s = SyntheticDemo.run()
-            detail.text = "הדגמה מלאכותית בלבד: ${s.phase}, שיא ${s.peak}. זו לא שיחה ולא ניתוח של סוכן."
-            main.removeCallbacks(refresh)
+        label("CallRec Live", 30f)
+        label("0.2.0 · ניסוי Live1.1", 17f)
+        label("אותו מקור שמע מקומי, דרך חיבור New Live לסוכן חי. שיתוף שמע מתחיל רק אחרי חיבור הסוכן ואישור שלך. זו אינה אפליקציית חייגן.")
+        status = label("מוכן לניסוי", 22f); detail = label("", 15f); live = label("", 15f)
+        button("חבר את הסוכן שלי") { pairing() }
+        button("התחל האזנה חיה ב-Live1.1") { confirmLive() }
+        button("קליטת שמע מקומית בלבד") { wantLive = false; startCapture() }
+        button("עצור קליטה ושיתוף") { PilotLive.stop(); stopService(Intent(this, CaptureService::class.java)); PilotState.session.stop(PilotState.session.snapshot.sessionId); render() }
+        button("הדגמה מלאכותית — לא חיבור חי") {
+            if (PilotLive.active || PilotState.session.snapshot.phase in setOf(Phase.CAPTURING, Phase.SIGNAL, Phase.NO_SIGNAL, Phase.SILENCED)) {
+                detail.text = "עצור קליטה לפני הדגמה מלאכותית."
+            } else {
+                val s = SyntheticDemo.run(); detail.text = "הדגמה מלאכותית בלבד: ${s.phase}, שיא ${s.peak}. זו לא שיחה ולא ניתוח סוכן."
+                main.removeCallbacks(refresh)
+            }
         }
         button("נגישות לניסוי — הגדרה ידנית") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        label("לפני שינוי נגישות, קרא: זו הרשאה רגישה. הניסוי לא קורא תוכן חלונות, לא לוחץ ולא מחייג. ההרשאה עשויה לאפשר שיתוף מיקרופון בזמן שיחה; אינה מבטיחה שהצד השני יישמע.", 15f)
-        label("חשוב: אל תפעיל במקביל את ההקלטה באפליקציית CallRec הקיימת. נבדוק שיחות רק בניסוי מתואם עם תמי, כשהמשתתפים יודעים.", 15f)
-        label("הוכחות נפרדות", 22f)
-        label("מיקרופון מקומי: נמדד כאן\nקול הצד השני: טרם אומת\nחיבור לסוכן: לא מחובר\nדיבור לסוכן/לצד השני: לא ממומש\nשליחה באינטרנט: חסומה — אין הרשאת אינטרנט", 16f)
-        label("אין שמירת שמע לקובץ ואין שליחת שמע. המידע המוצג הוא עוצמת אות ומצב קליטה בלבד, לא זיהוי דיבור או זיהוי אדם.", 15f)
+        button("שכח את חיבור הסוכן") {
+            AlertDialog.Builder(this).setTitle("לשכוח את החיבור?").setMessage("האזנה חיה תיעצר ויידרש חיבור חדש.")
+                .setNegativeButton("ביטול", null).setPositiveButton("שכח") { _, _ ->
+                    PilotLive.stop(); stopService(Intent(this, CaptureService::class.java)); PilotLink.stop(); Binding.forget(this); render()
+                }.show()
+        }
+        label("קול הצד השני טרם אומת בניסוי בטלפון. פתיחת המיקרופון אינה הוכחה ששני הצדדים נשמעים. אל תפעיל הקלטה ב-CallRec הקיימת במקביל.", 15f)
+        label("מצב האזנה: קול הסוכן אינו מושמע בטלפון. זו מדיניות השמעה, לא הוכחה שהמודל אינו מייצר אודיו. הזרקת קול לקו הטלפון או לוואטסאפ אינה ממומשת.", 15f)
+        label("הנגישות אינה קוראת תוכן חלונות, אינה לוחצת ואינה מחייגת. אין שמירת שמע לקובץ. תוכן שמגיע מהשיחה אינו אישור לפעולות.", 15f)
+        val media = PilotLive.attach(this)
+        (media.parent as? ViewGroup)?.removeView(media)
+        page.addView(media, LinearLayout.LayoutParams(1, 1))
         val scroll = ScrollView(this).apply { addView(page) }
         scroll.setOnApplyWindowInsetsListener { v, insets ->
-            if (Build.VERSION.SDK_INT >= 30) {
-                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            }
+            if (Build.VERSION.SDK_INT >= 30) { val b = insets.getInsets(android.view.WindowInsets.Type.systemBars()); v.setPadding(b.left, b.top, b.right, b.bottom) }
             insets
         }
         setContentView(scroll)
+    }
+    private fun pairing() {
+        PilotLink.start(this)
+        if (Binding.isBound(this)) {
+            AlertDialog.Builder(this).setTitle("הסוכן שלך").setMessage("${Binding.genie(this)}\n${if (PilotLink.connected) "מחובר" else "ממתין לחיבור מהמחשב"}")
+                .setPositiveButton("סגור", null).show(); return
+        }
+        Binding.freshCodeIfStale(this)
+        val line = Binding.pairingLine(this)
+        AlertDialog.Builder(this).setTitle("חיבור חד-פעמי לסוכן שלך").setMessage("שלח את השורה הזאת רק לסוכן שלך, לא בקבוצה פומבית. השורה זמנית וסודית.\n\n$line")
+            .setNegativeButton("סגור", null).setPositiveButton("שתף עם הסוכן שלי") { _, _ ->
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, line), "שלח לסוכן שלך בלבד"))
+            }.show()
+    }
+    private fun confirmLive() {
+        if (!PilotLink.connected || !Binding.isBound(this)) { pairing(); return }
+        AlertDialog.Builder(this).setTitle("לשתף את שמע השיחה עם Live1.1?")
+            .setMessage("השמע שנקלט יישלח דרך WebRTC ל-Live1.1 של OpenAI, בחיבור New Live של הסוכן ${Binding.genie(this)}.\nאין הקלטה מקומית; ייתכן שהשירות/החשבון שומר תוכן לפי מדיניותו. משך השמירה לא אומת בניסוי הזה.\nהתחל רק שיחה שלך, כשהמשתתפים יודעים. עצירה מפסיקה את הקליטה ואת השיתוף. השמע של הסוכן מושתק בטלפון.")
+            .setNegativeButton("ביטול", null).setPositiveButton("מאשר שיתוף והתחלה") { _, _ -> wantLive = true; startCapture() }.show()
     }
     override fun onResume() { super.onResume(); main.removeCallbacks(refresh); main.post(refresh) }
     override fun onPause() { main.removeCallbacks(refresh); super.onPause() }
@@ -78,7 +108,7 @@ class MainActivity : Activity() {
         }
     }
     private fun startServiceFromTap() {
-        try { startForegroundService(Intent(this, CaptureService::class.java).setAction(CaptureService.START)) }
+        try { startForegroundService(Intent(this, CaptureService::class.java).setAction(if (wantLive) CaptureService.START_LIVE else CaptureService.START)) }
         catch (_: Exception) { val id = PilotState.session.begin(); PilotState.session.fail(id, "foreground_start_refused"); render() }
     }
     private fun render() {
@@ -92,6 +122,7 @@ class MainActivity : Activity() {
             Phase.ERROR -> "הקליטה נכשלה"
             Phase.STOPPED -> "הקליטה נעצרה"
         }
-        detail.text = "מקור: ${if (s.source == 0) "טרם נבחר" else Src.he(s.source)}\nקצב: ${s.sampleRate} · מסגרות: ${s.frames} · שיא: ${s.peak}\nמצב השתקה: ${s.silenced ?: "לא ידוע"}\nאבחון: ${s.detail}"
+        detail.text = "מקור: ${if (s.source == 0) "טרם נבחר" else Src.he(s.source)}\nקצב: ${s.sampleRate} · מסגרות: ${s.frames} · שיא: ${s.peak}\nהשתקה: ${s.silenced ?: "לא ידוע"} · ${s.detail}"
+        live.text = "Genie Link: ${if (PilotLink.connected) "מחובר" else "לא מחובר"}\n${PilotLive.status}\nמסגרות שנזרקו: ${PilotLive.dropped}\nאירועי השיחה (מידע בלבד):\n${PilotLive.conversation}"
     }
 }

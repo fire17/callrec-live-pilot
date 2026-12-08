@@ -65,7 +65,8 @@ class Capture(private val session: Session) {
                 if (!running.get()) break
                 if (n <= 0) { session.fail(mine, "audio_read_error_$n"); break }
                 val silenced = runCatching { input.activeRecordingConfiguration?.isClientSilenced }.getOrNull()
-                session.frame(PcmFrame(mine, seq++, SystemClock.elapsedRealtimeNanos(), hz, source, samples.copyOf(n)), silenced)
+                val frame = PcmFrame(mine, seq++, SystemClock.elapsedRealtimeNanos(), hz, source, samples.copyOf(n))
+                if (session.frame(frame, silenced)) PilotLive.pcm(frame, silenced)
             }
         } catch (_: SecurityException) { session.fail(mine, "microphone_permission_denied") }
         catch (_: Throwable) { if (running.get()) session.fail(mine, "capture_failed") }
@@ -73,6 +74,7 @@ class Capture(private val session: Session) {
             runCatching { ar?.stop() }; runCatching { ar?.release() }
             if (record === ar) record = null
             running.set(false)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { PilotLive.captureEnded(mine) }
         }
     }
 }

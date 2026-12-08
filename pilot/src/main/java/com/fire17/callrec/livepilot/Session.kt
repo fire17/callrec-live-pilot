@@ -34,7 +34,7 @@ class Session {
         if (id == snapshot.sessionId && snapshot.phase != Phase.STOPPED) snapshot = snapshot.copy(phase = Phase.ERROR, detail = reason)
     }
     @Synchronized fun stop(id: String) {
-        if (id == snapshot.sessionId) snapshot = snapshot.copy(phase = Phase.STOPPED, detail = "capture_ended")
+        if (id == snapshot.sessionId && snapshot.phase != Phase.ERROR) snapshot = snapshot.copy(phase = Phase.STOPPED, detail = "capture_ended")
     }
 }
 

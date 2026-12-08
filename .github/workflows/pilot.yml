@@ -21,6 +21,11 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Synthetic raw PCM and isolated host tests
+        run: |
+          set -o pipefail
+          node --test tests/live-media.test.js 2>&1 | tee adapter-tests.txt
+          python3 -m unittest discover -s tests -p 'test_*.py' 2>&1 | tee -a adapter-tests.txt
       - name: Unit tests and Android lint
         run: bash ./gradlew --no-daemon --max-workers=2 :pilot:testDebugUnitTest :pilot:lintDebug
       - name: Test reports (not device evidence)
@@ -31,6 +36,7 @@ jobs:
           path: |
             out/pilot/test-results/
             out/pilot/reports/
+            adapter-tests.txt
           retention-days: 7
   apk:
     runs-on: ubuntu-latest
@@ -55,10 +61,11 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > package.txt
           grep -F "name='com.fire17.callrec.livepilot'" package.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > permissions.txt
-          if grep -Eq 'android.permission.(INTERNET|READ_CALL_LOG|READ_PHONE_STATE|CALL_PHONE)' permissions.txt; then exit 1; fi
+          if grep -Eq 'android.permission.(READ_CALL_LOG|READ_PHONE_STATE|CALL_PHONE)' permissions.txt; then exit 1; fi
+          grep -F 'android.permission.INTERNET' permissions.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
           sha256sum "$apk" > SHA256SUMS.txt
-          printf 'commit=%s\nrun=%s\ntests=separate Actions job; check its result independently; no device test; no live agent; no far-end proof\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD-EVIDENCE.txt
+          printf 'commit=%s\nrun=%s\ntests=separate Actions job; check its result independently; no device test; live adapter implemented but real model hearing unverified; no far-end proof\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD-EVIDENCE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: callrec-live-pilot-probe-${{ github.run_id }}
