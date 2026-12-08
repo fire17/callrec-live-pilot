@@ -1,0 +1,67 @@
+name: Pilot tests and APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: callrec-pilot-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Unit tests and Android lint
+        run: bash ./gradlew --no-daemon --max-workers=2 :pilot:testDebugUnitTest :pilot:lintDebug
+      - name: Test reports (not device evidence)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-test-reports-${{ github.run_id }}
+          path: |
+            out/pilot/test-results/
+            out/pilot/reports/
+          retention-days: 7
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build isolated debug probe (not a release)
+        run: bash ./gradlew --no-daemon --max-workers=2 :pilot:assembleDebug
+      - name: Verify package, permissions and hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=out/pilot/outputs/apk/debug/pilot-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > package.txt
+          grep -F "name='com.fire17.callrec.livepilot'" package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > permissions.txt
+          if grep -Eq 'android.permission.(INTERNET|READ_CALL_LOG|READ_PHONE_STATE|CALL_PHONE)' permissions.txt; then exit 1; fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          sha256sum "$apk" > SHA256SUMS.txt
+          printf 'commit=%s\nrun=%s\ntests=separate Actions job; check its result independently; no device test; no live agent; no far-end proof\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD-EVIDENCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: callrec-live-pilot-probe-${{ github.run_id }}
+          path: |
+            out/pilot/outputs/apk/debug/pilot-debug.apk
+            SHA256SUMS.txt
+            BUILD-EVIDENCE.txt
+            package.txt
+            permissions.txt
+          retention-days: 7

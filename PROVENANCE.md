@@ -1,0 +1,11 @@
+# Source provenance
+
+Created 2026-12-08 as an isolated experiment, on the owner's request. Public repository and Actions builds expressly requested by the owner in the project's WhatsApp group; this does not authorise disclosure of old project data or live call capture.
+
+- `SourcePick.kt`: selected pure source ids and amplitude-envelope scoring from the established CallRec source. Package renamed only.
+- `SourcePickTest.kt`: selected source-scoring/order/concurrency-plan tests from that file's original test suite. File-naming and DSP tests are not ported because their modules are not included.
+- `Capture.kt`: bounded adaptation of `Recorder.open`'s AudioRecord setup. This probe deliberately opens only VR then MIC, instead of a complete multi-source scorer, emits immediately and never writes PCM to disk.
+- `gradlew`, `gradlew.bat`, `gradle/wrapper/*`: existing Gradle 8.11.1 tool wrapper, copied as build infrastructure. No local Gradle invocation performed.
+- Session/UI/service/boundary tests and Actions workflow: new pilot code, not a copy of existing app state or private history.
+
+No NewLive source or credentials are copied here. Raw PCM → Live1.1/NewLive WebRTC integration is future work. No main CallRec package/signing identity is reused. A debug artifact is not evidence of real-device capture, far-end voice or a connected agent.

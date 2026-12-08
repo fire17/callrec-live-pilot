@@ -1,0 +1,14 @@
+/out/
+/.gradle/
+/.kotlin/
+/local.properties
+*.jks
+*.keystore
+*.key
+.env*
+/private/
+/secrets/
+*.pcm
+*.wav
+*.m4a
+*.ogg

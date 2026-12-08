@@ -1,0 +1,25 @@
+package com.fire17.callrec.livepilot
+
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+class BoundaryTest {
+    private val root = File(System.getProperty("pilot.project"))
+    @Test fun noInternetTelephonyBootOrAutomaticCapture() {
+        val manifest = File(root, "src/main/AndroidManifest.xml").readText()
+        for (permission in listOf("INTERNET", "READ_CALL_LOG", "READ_PHONE_STATE", "CALL_PHONE", "RECEIVE_BOOT_COMPLETED"))
+            assertFalse(permission, manifest.contains("android.permission.$permission\""))
+        assertTrue(manifest.contains("com.fire17") || File(root, "build.gradle.kts").readText().contains("com.fire17.callrec.livepilot"))
+        assertTrue(manifest.contains("foregroundServiceType=\"microphone\""))
+        assertFalse(manifest.contains("<receiver"))
+    }
+    @Test fun accessibilityCannotRetrieveWindowContent() {
+        assertTrue(File(root, "src/main/res/xml/capture_access.xml").readText().contains("canRetrieveWindowContent=\"false\""))
+        val access = File(root, "src/main/java/com/fire17/callrec/livepilot/CaptureAccess.kt").readText()
+        assertFalse(access.contains("performGlobalAction")); assertFalse(access.contains("rootInActiveWindow"))
+    }
+    @Test fun appIdIsNotTheEstablishedCallRecApp() {
+        assertTrue(File(root, "build.gradle.kts").readText().contains("applicationId = \"com.fire17.callrec.livepilot\""))
+    }
+}
