@@ -8,12 +8,46 @@ import argparse
 import asyncio
 import hashlib
 import importlib
+import json
 import sys
 import re
 from pathlib import Path
 
 ALPN = b"callrec-live-pilot/1"
 GENIE = "agent:callrec"
+
+def failure_category(error: Exception) -> str:
+    # Fixed output vocabulary only. Never echo str(error), repr(error), traceback or a code/SDP.
+    if isinstance(error, TimeoutError): return "transport_timeout"
+    if isinstance(error, PermissionError): return "local_permission"
+    if isinstance(error, FileNotFoundError): return "local_file_missing"
+    if isinstance(error, ModuleNotFoundError): return "runtime_dependency_missing"
+    if isinstance(error, (ConnectionError, OSError)): return "transport_or_os_error"
+    if type(error).__name__ == "Fatal": return "authentication_or_binding_refused"
+    if isinstance(error, ValueError): return "input_or_source_pin_refused"
+    if type(error).__name__ == "Fail": return "host_protocol_or_precondition_refused"
+    return "operation_failed_unknown"
+
+def diagnostic(stage: str, category: str = ""):
+    allowed = {"runtime_checked", "owner_line_validated", "metadata_checked", "transport_dial_started", "transport_authenticated", "pair_saved", "failed"}
+    if stage not in allowed: raise ValueError("invalid diagnostic stage")
+    print(json.dumps({"pilot_stage": stage, "category": category}), file=sys.stderr, flush=True)
+
+async def pair_once(host, line: str, store: Path):
+    parse_pilot_line(line)
+    diagnostic("owner_line_validated")
+    # The existing dial timeout includes optional route/groups lookup (10+15s vs a 15s dial deadline).
+    # Warm only this origin's metadata cache first; do not change auth timeout, route or group permissions.
+    await asyncio.to_thread(host.genie_title, GENIE)
+    diagnostic("metadata_checked")
+    async def dial(*args, **kwargs):
+        diagnostic("transport_dial_started")
+        link = await host.iroh_dial(*args, **kwargs)
+        diagnostic("transport_authenticated")
+        return link
+    result = await host.do_pair(line, dial=dial, phone_file=store, genie=GENIE)
+    diagnostic("pair_saved")
+    return result
 
 class DisabledMedia:
     def handle(self, frame, **_):
@@ -72,11 +106,11 @@ def main():
         p.error("invalid bridge port")
     try:
         host = runtime(a.newlive_root, a.genie_host_sha256)
+        diagnostic("runtime_checked")
         if a.command == "pair":
             # Secret code never appears in process argv. Owner-supplied line comes through protected stdin.
             line = sys.stdin.readline(256).strip()
-            parse_pilot_line(line)
-            asyncio.run(host.do_pair(line, phone_file=a.store, genie=GENIE))
+            asyncio.run(pair_once(host, line, a.store))
         else:
             if a.bridge_secret_file is None:
                 p.error("existing verified bridge secret FILE path required; never pass a secret value")
@@ -84,7 +118,7 @@ def main():
     except KeyboardInterrupt:
         return
     except Exception as e:
-        print("pilot host failed: " + type(e).__name__, file=sys.stderr)
+        diagnostic("failed", failure_category(e))
         raise SystemExit(1)
 
 if __name__ == "__main__":

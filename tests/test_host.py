@@ -8,6 +8,17 @@ host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 
 class HostBoundaryTest(unittest.TestCase):
+    def test_failure_categories_never_echo_exception_content(self):
+        secret_fixture = 'SYNTHETIC-SECRET-FIXTURE'
+        for error in [TimeoutError(secret_fixture), PermissionError(secret_fixture), ValueError(secret_fixture), RuntimeError(secret_fixture)]:
+            self.assertNotIn(secret_fixture, host.failure_category(error))
+        self.assertEqual(host.failure_category(TimeoutError()), 'transport_timeout')
+    def test_stage_output_contains_no_pairing_input(self):
+        import io, contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out): host.diagnostic('transport_dial_started')
+        self.assertNotIn('CALLREC-LIVE', out.getvalue())
+        self.assertIn('transport_dial_started', out.getvalue())
     def test_distinct_stable_identity(self):
         node = 'a' * 64
         self.assertEqual(host.client_id(node, 'agent:callrec'), host.client_id(node, 'agent:callrec'))
@@ -33,6 +44,18 @@ class HostBoundaryTest(unittest.TestCase):
         with self.assertRaises(ValueError): host.runtime(Path('/nonexistent-newlive-test-fixture'))
 
 class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_metadata_is_warmed_before_a_single_authenticated_dial(self):
+        events = []
+        class Fake:
+            @staticmethod
+            def genie_title(genie): events.append('metadata'); return 'synthetic-title'
+            @staticmethod
+            async def iroh_dial(*a, **kw): events.append('dial'); return 'fake-link'
+            @staticmethod
+            async def do_pair(line, *, dial, phone_file, genie):
+                await dial('a'*64, None, 'SYNTHETIC', genie=genie); return phone_file
+        await host.pair_once(Fake, 'CALLREC-LIVE ' + 'a'*64 + ':ABC234', Path('/fixture/phone.json'))
+        self.assertEqual(events, ['metadata','dial'])
     async def test_existing_session_helper_receives_isolated_private_paths(self):
         class Fake:
             load_phone = staticmethod(lambda p: {'node':'a'*64,'genie':'agent:callrec'})
