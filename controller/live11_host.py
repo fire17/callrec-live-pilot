@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import importlib
 import json
+import os
 import sys
 import re
 from pathlib import Path
@@ -21,6 +22,7 @@ def failure_category(error: Exception) -> str:
     if isinstance(error, TimeoutError): return "transport_timeout"
     if isinstance(error, PermissionError): return "local_permission"
     if isinstance(error, FileNotFoundError): return "local_file_missing"
+    if isinstance(error, FileExistsError): return "existing_pairing_refused"
     if isinstance(error, ModuleNotFoundError): return "runtime_dependency_missing"
     if isinstance(error, (ConnectionError, OSError)): return "transport_or_os_error"
     if type(error).__name__ == "Fatal": return "authentication_or_binding_refused"
@@ -29,11 +31,61 @@ def failure_category(error: Exception) -> str:
     return "operation_failed_unknown"
 
 def diagnostic(stage: str, category: str = ""):
-    allowed = {"runtime_checked", "owner_line_validated", "metadata_checked", "transport_dial_started", "transport_authenticated", "pair_saved", "failed"}
+    allowed = {"runtime_checked", "owner_line_validated", "metadata_checked", "transport_dial_started", "transport_authenticated", "pair_saved", "failed", "endpoint_bind_started", "endpoint_bound", "relay_lookup_started", "relay_lookup_done", "connect_started", "transport_connected", "stream_open_started", "stream_opened", "auth_write_started", "auth_written", "hello_read_started", "hello_received"}
     if stage not in allowed: raise ValueError("invalid diagnostic stage")
     print(json.dumps({"pilot_stage": stage, "category": category}), file=sys.stderr, flush=True)
 
-async def pair_once(host, line: str, store: Path):
+async def diagnostic_dial(host, node, relay_hint, auth, *, genie=GENIE, iro=None):
+    """Same pinned iroh_dial protocol/deadlines, with fixed stage labels around awaits.
+    This does not run until explicitly passed into ONE reviewed pair attempt.
+    """
+    if iro is None:
+        import iroh as iro
+    iro.iroh_ffi.uniffi_set_event_loop(asyncio.get_running_loop())
+    diagnostic("endpoint_bind_started")
+    ep = await iro.Endpoint.bind(iro.EndpointOptions(preset=iro.preset_n0(), alpns=[ALPN]))
+    diagnostic("endpoint_bound")
+    try:
+        async def go():
+            diagnostic("relay_lookup_started")
+            relay = await asyncio.to_thread(host.relay_of, node) or relay_hint
+            diagnostic("relay_lookup_done")
+            direct = [a for a in os.environ.get("NEWLIVE_DIRECT", "").split(",") if a]
+            addr = iro.EndpointAddr(iro.EndpointId.from_string(node), relay, direct)
+            diagnostic("connect_started")
+            conn = await ep.connect(addr, ALPN)
+            diagnostic("transport_connected")
+            diagnostic("stream_open_started")
+            bi = await conn.open_bi()
+            diagnostic("stream_opened")
+            send, recv = bi.send(), bi.recv()
+            hello = {"auth": auth, "genie": genie}
+            title = await asyncio.to_thread(host.genie_title, genie)
+            if title: hello["title"] = title
+            wa = await asyncio.to_thread(host.genie_whatsapp, genie)
+            if wa: hello["whatsapp"] = wa
+            diagnostic("auth_write_started")
+            await host.write_frame(send, hello)
+            diagnostic("auth_written")
+            diagnostic("hello_read_started")
+            reply = await host.read_frame(recv)
+            diagnostic("hello_received")
+            return host.IrohLink(ep, conn, send, recv, reply, relay)
+        link = await asyncio.wait_for(go(), host.DIAL_TIMEOUT)
+    except BaseException:
+        try: await asyncio.wait_for(ep.close(), 3)
+        except Exception: pass
+        raise
+    try:
+        host.check_hello(link.hello)
+    except BaseException:
+        await link.close()
+        raise
+    return link
+
+async def pair_once(host, line: str, store: Path, *, dial_impl=diagnostic_dial):
+    if store.exists() or store.is_symlink():
+        raise FileExistsError("existing pairing retained")
     parse_pilot_line(line)
     diagnostic("owner_line_validated")
     # The existing dial timeout includes optional route/groups lookup (10+15s vs a 15s dial deadline).
@@ -42,7 +94,7 @@ async def pair_once(host, line: str, store: Path):
     diagnostic("metadata_checked")
     async def dial(*args, **kwargs):
         diagnostic("transport_dial_started")
-        link = await host.iroh_dial(*args, **kwargs)
+        link = await dial_impl(host, *args, **kwargs)
         diagnostic("transport_authenticated")
         return link
     result = await host.do_pair(line, dial=dial, phone_file=store, genie=GENIE)

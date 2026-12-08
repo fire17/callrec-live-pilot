@@ -54,7 +54,8 @@ class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
             @staticmethod
             async def do_pair(line, *, dial, phone_file, genie):
                 await dial('a'*64, None, 'SYNTHETIC', genie=genie); return phone_file
-        await host.pair_once(Fake, 'CALLREC-LIVE ' + 'a'*64 + ':ABC234', Path('/fixture/phone.json'))
+        async def fake_dial(selected, *args, **kwargs): return await selected.iroh_dial(*args, **kwargs)
+        await host.pair_once(Fake, 'CALLREC-LIVE ' + 'a'*64 + ':ABC234', Path('/fixture/phone.json'), dial_impl=fake_dial)
         self.assertEqual(events, ['metadata','dial'])
     async def test_existing_session_helper_receives_isolated_private_paths(self):
         class Fake:
